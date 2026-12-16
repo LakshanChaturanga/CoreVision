@@ -19,14 +19,16 @@ def shade(k,v):
     return QColor("#ff3b55" if v>=90 else "#b46bff" if v>=70 else "#2fd8ff")
 class Gauge(QWidget):
     def __init__(s,key):
-        super().__init__(); s.key=key; s.value=None; s.shown=0; s.name=""; s.phase=0; s.setMinimumSize(210,210)
+        super().__init__(); s.key=key; s.value=None; s.shown=0; s.name=""; s.phase=0; s.sub=''; s.setMinimumSize(210,210)
     def step(s):
-        s.shown+=((s.value or 0)-s.shown)*.2
+        d=(s.value or 0)-s.shown
+        if abs(d)<.1 and "temp" not in s.key: return
+        s.shown+=d*.2
         if not cfg.value("calm",False,bool): s.phase+=.05
         s.update()
     def paintEvent(s,e):
         p=QPainter(s); p.setRenderHint(QPainter.Antialiasing); w,h=s.width(),s.height()
-        p.setPen(Qt.NoPen); p.setBrush(QColor("#111529")); p.drawRoundedRect(s.rect().adjusted(3,3,-3,-3),16,16)
+        panel(p,s)
         d=min(w,h)-55; r=QRectF((w-d)/2,30,d,d); col=shade(s.key,s.value)
         p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#222845"),10,Qt.SolidLine,Qt.RoundCap)); p.drawArc(r,225*16,-270*16)
         span=-int(270*16*max(0,min(100,s.shown))/100)
@@ -35,6 +37,7 @@ class Gauge(QWidget):
         p.setPen(QColor("#eef1ff")); f=p.font(); f.setPixelSize(13); p.setFont(f)
         p.drawText(QRectF(0,8,w,20),Qt.AlignCenter,s.key.upper())
         f.setPixelSize(30 if s.value is not None else 14); p.setFont(f); p.drawText(r,Qt.AlignCenter,fmt(s.key,s.value))
+        f.setPixelSize(12); p.setFont(f); p.setPen(QColor("#8f98c4")); p.drawText(QRectF(0,h-28,w,18),Qt.AlignCenter,s.sub)
         if "temp" not in s.key or s.value is None: return
         c=r.center()+QPointF(0,d*.27); p.setPen(QPen(col,2))
         if s.value<40:
@@ -46,6 +49,29 @@ class Gauge(QWidget):
             pulse=1+.15*math.sin(s.phase*(8 if col.name()=="#ff3b55" else 3))
             p.drawEllipse(c,6*pulse,6*pulse)
             for i in range(8): p.drawLine(QLineF.fromPolar(14*pulse,i*45).p2()+c,QLineF.fromPolar(9,i*45).p2()+c)
+def panel(p,w):
+    r=QRectF(3,3,w.width()-6,w.height()-6)
+    bg=QLinearGradient(r.topLeft(),r.bottomRight()); bg.setColorAt(0,QColor("#151b38")); bg.setColorAt(1,QColor("#0c1022"))
+    edge=QLinearGradient(r.topLeft(),r.bottomRight()); edge.setColorAt(0,QColor("#2fd8ff")); edge.setColorAt(.5,QColor("#242b52")); edge.setColorAt(1,QColor("#9b4dff"))
+    p.setBrush(bg); p.setPen(QPen(QBrush(edge),1.2)); p.drawRoundedRect(r,18,18)
+class Info(QWidget):
+    def __init__(s,title): super().__init__(); s.title=title; s.rows=[]; s.set([("Reading…",None,"")])
+    def set(s,rows):
+        if rows==s.rows: return
+        s.rows=rows; s.setMinimumHeight(56+sum(52 if r[1] is not None else 40 for r in rows)); s.update()
+    def paintEvent(s,e):
+        p=QPainter(s); p.setRenderHint(QPainter.Antialiasing); panel(p,s); w=s.width()-40
+        f=p.font(); f.setPixelSize(14); f.setBold(True); p.setFont(f); p.setPen(QColor("#2fd8ff")); p.drawText(20,30,s.title)
+        f.setBold(False); f.setPixelSize(12); p.setFont(f); y=46
+        for label,pc,detail in s.rows:
+            p.setPen(QColor("#8f98c4")); p.drawText(QRectF(20,y,w,18),Qt.AlignLeft,label)
+            if pc is None:
+                p.setPen(QColor("#eef1ff")); p.drawText(QRectF(20,y+17,w,18),Qt.AlignLeft,p.fontMetrics().elidedText(detail,Qt.ElideRight,w)); y+=40; continue
+            p.setPen(QColor("#eef1ff")); p.drawText(QRectF(20,y,w,18),Qt.AlignRight,f"{pc:.0f}%")
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#232a50")); p.drawRoundedRect(QRectF(20,y+21,w,7),3,3)
+            g=QLinearGradient(20,0,20+w,0); g.setColorAt(0,QColor("#2fd8ff")); g.setColorAt(1,QColor("#ff3b8d" if pc>=90 else "#9b4dff"))
+            p.setBrush(g); p.drawRoundedRect(QRectF(20,y+21,max(7,w*min(pc,100)/100),7),3,3)
+            p.setPen(QColor("#8f98c4")); p.drawText(QRectF(20,y+31,w,18),Qt.AlignLeft,detail); y+=52
 class Graph(QWidget):
     def __init__(s,app,key): super().__init__(); s.app,s.key=app,key; s.setMinimumHeight(110)
     def paintEvent(s,e):
@@ -91,7 +117,9 @@ class Main(QMainWindow):
         g=QGridLayout(); l.addLayout(g); s.gauges=[]
         for i,k in enumerate(("CPU load","GPU load","RAM load","VRAM load","CPU temp","GPU temp")):
             x=Gauge(k); s.gauges.append(x); g.addWidget(x,i//3,i%3)
-        s.summary=QLabel("Reading sensors…"); s.summary.setWordWrap(True); l.addWidget(s.summary)
+        row=QHBoxLayout(); l.addLayout(row); s.memory=Info("MEMORY"); s.drives=Info("STORAGE"); s.system=Info("SYSTEM")
+        for x in (s.memory,s.drives,s.system): row.addWidget(x,1,Qt.AlignTop)
+        s.summary=QLabel(); s.summary.setWordWrap(True); l.addWidget(s.summary); l.addStretch()
         l=page("Sensors"); s.sensors=table(["Hardware","Sensor","Type","Now","Min","Max"]); l.addWidget(s.sensors)
         l=page("Storage"); s.vols=table(["Drive","Total","Used","Free"]); s.io=table(["Disk","Read","Write","State"])
         s.health=table(["Model","Type","Health","Temp","Wear %","Power-on h","Read errors","Write errors"])
@@ -117,7 +145,7 @@ class Main(QMainWindow):
         s.tray.activated.connect(lambda r:r!=QSystemTrayIcon.Context and s.showNormal()); s.tray.show()
         s.anim=QTimer(s,interval=40,timeout=lambda:s.isVisible() and [x.step() for x in s.gauges]); s.anim.start()
         s.worker=Worker(); s.worker.sample.connect(s.update_); s.worker.disks.connect(s.show_disks)
-        s.worker.info.connect(lambda r:fill(s.hw,r)); s.worker.start()
+        s.worker.info.connect(s.show_info); s.worker.start()
     def alert(s,key,on,text):
         if not on: s.active.discard(key); return
         if key in s.active: return
@@ -131,7 +159,19 @@ class Main(QMainWindow):
             x=v[k]; lim=cfg.value("limit "+k,85 if k=="GPU temp" else 90,int)
             s.alert(k,x is not None and (x>=lim or (k in s.active and x>lim-3)),f"{k} is high: {fmt(k,x)}")
         m=d["mem"]
-        s.summary.setText(f"RAM {m.used/2**30:.1f} of {m.total/2**30:.1f} GB used, {m.available/2**30:.1f} GB free\nCore load: "+"  ".join(f"{c:.0f}%" for c in d["cores"]))
+        G=2**30; used,total=d["vram"]
+        ram=f"{(m.total-m.available)/G:.1f} / {m.total/G:.1f} GB"
+        video=f"{used/1024:.1f} / {total/1024:.1f} GB" if used is not None and total else ""
+        rows=[("RAM",m.percent,f"{ram} used · {m.available/G:.1f} GB free")]
+        rows.append(("Video memory",used/total*100,f"{video} used · {(total-used)/1024:.1f} GB free") if video else ("Video memory",None,"Unavailable"))
+        s.memory.set(rows)
+        s.drives.set([(n,p,f"{u/G:.0f} of {t/G:.0f} GB used · {(t-u)/G:.0f} GB free") for n,t,u,p in d["vols"]] or [("Drives",None,"Unavailable")])
+        def clock(hw):
+            a=[r[4] for r in d["rows"] if r[0].startswith(hw) and r[2]=="Clock" and "Core" in r[3]]
+            return f"{max(a)/1000:.2f} GHz" if a else ""
+        subs={"CPU load":clock("Cpu"),"GPU load":clock("Gpu"),"RAM load":ram,"VRAM load":video}
+        for g in s.gauges: g.sub=subs.get(g.key,""); g.update()
+        s.summary.setText("CORE LOAD   "+"  ".join(f"{c:.0f}%" for c in d["cores"]))
         out=[]
         for hw,name,kind,sensor,x,uid in d["rows"]:
             lo,hi=s.minmax.get(uid,(x,x)); lo,hi=min(lo,x),max(hi,x); s.minmax[uid]=(lo,hi)
@@ -144,6 +184,9 @@ class Main(QMainWindow):
         for x in s.graphs:
             if x.isVisible(): x.update()
         s.tray.setToolTip(f"CoreVision\nCPU {fmt('CPU load',v['CPU load'])} · {fmt('CPU temp',v['CPU temp'])}")
+    def show_info(s,rows):
+        fill(s.hw,rows); d=dict(rows)
+        s.system.set([(k,None,d.get(k,"Unavailable")) for k in ("CPU","GPU","Motherboard","BIOS","Windows")])
     def show_disks(s,disks):
         rows=[]
         for d in disks:
@@ -156,8 +199,8 @@ class Main(QMainWindow):
         else: e.accept(); s.leave()
     def leave(s):
         s.quitting=True; s.worker.requestInterruption(); s.worker.wait(40000); s.tray.hide(); QApplication.quit()
-QSS="""QWidget{background:#090c18;color:#e8ecff;font:13px 'Segoe UI'}QScrollArea,QTabWidget::pane{border:0}
-QTabBar::tab{padding:11px 18px;color:#8a92b8;border-bottom:2px solid transparent}QTabBar::tab:selected{color:white;border-bottom-color:#2fd8ff}
+QSS="""QLabel{background:transparent}QWidget{background:#070a15;color:#e8ecff;font:13px 'Segoe UI'}QScrollArea,QTabWidget::pane{border:0}
+QTabBar::tab{padding:9px 18px;margin:8px 3px;border-radius:16px;color:#8a92b8;border:1px solid transparent}QTabBar::tab:selected{color:white;border-color:#2fd8ff;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #123456,stop:1 #35205c)}
 QTableWidget,QListWidget{background:#111529;border:1px solid #222845;border-radius:10px;gridline-color:#1c2140}
 QHeaderView::section{background:#171c36;border:0;padding:7px}QComboBox,QSpinBox{background:#171c36;border:1px solid #2b3260;border-radius:7px;padding:5px}"""
 if __name__=="__main__":

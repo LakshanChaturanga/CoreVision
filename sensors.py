@@ -45,7 +45,7 @@ class Sensors:
                 for r in rows:
                     if r[0].startswith(hw) and r[2]==kind and n in r[3]: return r[4]
         m=psutil.virtual_memory(); used=pick("Gpu","SmallData","GPU Memory Used"); total=pick("Gpu","SmallData","GPU Memory Total")
-        return {"rows":rows,"rates":rates,"vols":vols,"cores":psutil.cpu_percent(percpu=True),"mem":m,
+        return {"rows":rows,"rates":rates,"vols":vols,"cores":psutil.cpu_percent(percpu=True),"mem":m,"vram":(used,total),
           "v":{"CPU load":psutil.cpu_percent(),"RAM load":m.percent,"GPU load":pick("Gpu","Load","GPU Core","D3D 3D"),
           "VRAM load":used/total*100 if used is not None and total else None,
           "CPU temp":pick("Cpu","Temperature","Package","Tctl","Core"),"GPU temp":pick("Gpu","Temperature","GPU Core"),
