@@ -1,0 +1,32 @@
+name: Build CoreVision
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt
+      - run: python art.py
+      - run: |
+          curl.exe -fL -o lhm.zip https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases/download/v0.9.6/LibreHardwareMonitor.zip
+          Expand-Archive lhm.zip lhm
+      - run: pyinstaller --noconfirm --windowed --uac-admin --name CoreVision --icon icon.ico --add-data "icon.ico;." --add-data "splash.png;." --add-data "lhm;lhm" --collect-all pythonnet --collect-all clr_loader corevision.py
+      - run: |
+          curl.exe -fL -o is.exe https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe
+          Start-Process .\is.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/DIR=C:\inno' -Wait
+          & C:\inno\ISCC.exe installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Test install, run and uninstall
+        run: |
+          Start-Process .\Output\CoreVision_Setup_v1.0.exe -ArgumentList '/VERYSILENT','/DIR=C:\cvtest' -Wait
+          $p = Start-Process C:\cvtest\CoreVision.exe -ArgumentList '--selftest' -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw "App hung" }
+          if (!(Test-Path selftest.ok)) { throw "Self-test failed" }
+          Start-Process C:\cvtest\unins000.exe -ArgumentList '/VERYSILENT' -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CoreVision-v1.0
+          path: Output/CoreVision_Setup_v1.0.exe
